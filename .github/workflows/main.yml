@@ -11,9 +11,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Download Repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Install .NET 8 SDK
@@ -21,70 +20,24 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Extract ZIP and Find Project
+      - name: Restore
+        run: dotnet restore ./GTASAE_Studio.csproj
+
+      - name: Publish standalone Windows EXE
+        run: dotnet publish ./GTASAE_Studio.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o ./publish
+
+      - name: Verify executable
         shell: pwsh
         run: |
-          $root = $env:GITHUB_WORKSPACE
-          $buildDir = Join-Path $root "_extracted"
-
-          New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-
-          $zips = Get-ChildItem $root -Filter "*.zip" -File -Recurse |
-            Where-Object { $_.FullName -notlike "*_extracted*" }
-
-          foreach ($zip in $zips) {
-            Write-Host "Extracting: $($zip.Name)"
-            Expand-Archive -Path $zip.FullName -DestinationPath $buildDir -Force
+          if (-not (Test-Path "./publish/GTASAE_Studio.exe")) {
+            Get-ChildItem ./publish -Recurse
+            throw "GTASAE_Studio.exe was not generated."
           }
 
-          $projects = @(
-            Get-ChildItem $root -Filter "GTASAE_Studio.csproj" -File -Recurse |
-            Where-Object { $_.FullName -notlike "*_extracted*" }
-          )
-
-          if ($projects.Count -eq 0) {
-            $projects = @(
-              Get-ChildItem $buildDir -Filter "GTASAE_Studio.csproj" -File -Recurse
-            )
-          }
-
-          if ($projects.Count -eq 0) {
-            throw "GTASAE_Studio.csproj NOT FOUND. Check uploaded ZIP."
-          }
-
-          $project = $projects[0].FullName
-
-          Write-Host "PROJECT FOUND: $project"
-
-          "PROJECT_PATH=$project" >> $env:GITHUB_ENV
-
-      - name: Restore Dependencies
-        run: dotnet restore "$env:PROJECT_PATH"
-
-      - name: Compile Windows Application
-        run: |
-          dotnet publish "$env:PROJECT_PATH" `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -o "${{ github.workspace }}/publish"
-
-      - name: Verify EXE
-        shell: pwsh
-        run: |
-          if (!(Test-Path "./publish/GTASAE_Studio.exe")) {
-            throw "EXE was not generated!"
-          }
-
-          Write-Host "BUILD SUCCESSFUL!"
-
-      - name: Upload GTASAE Studio EXE
+      - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
           name: GTASAE_Studio-Windows-x64
-          path: publish/
+          path: ./publish/
           if-no-files-found: error
           retention-days: 14
